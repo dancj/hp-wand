@@ -25,8 +25,10 @@ import sys
 import os
 from phue import Bridge
 
-# Default config lives next to this script.
-DEFAULT_CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wands.json")
+# Default config + log live next to this script (user-writable; no root needed).
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_CONFIG = os.path.join(SCRIPT_DIR, "wands.json")
+LOG_FILE = os.path.join(SCRIPT_DIR, "wandd.log")
 
 # ─────────────────────────────────────────────
 # LOGGING
@@ -36,7 +38,7 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
     handlers=[
-        logging.FileHandler("/var/log/wandd.log"),
+        logging.FileHandler(LOG_FILE),
         logging.StreamHandler(sys.stdout),
     ]
 )

@@ -5,9 +5,9 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=pi
-WorkingDirectory=/home/pi/wandd
-ExecStart=/usr/bin/python3 /home/pi/wandd/wandd.py
+User=nano-pi
+WorkingDirectory=/home/nano-pi/wandd
+ExecStart=/home/nano-pi/wandd/.venv/bin/python3 /home/nano-pi/wandd/wandd.py
 Restart=on-failure
 RestartSec=10
 

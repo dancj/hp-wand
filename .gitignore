@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 learned_codes.json
 .python_hue
+wandd.log
