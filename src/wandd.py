@@ -3,13 +3,17 @@
 wandd.py — Noble Wand → Broadlink RM4 → Philips Hue daemon
 Runs as a background service on Raspberry Pi.
 
+One Pi drives multiple wands: each wand has its own Broadlink receiver and
+target Hue light, defined in wands.json. The daemon polls every receiver in
+one loop and shares a single Hue bridge connection.
+
 Setup:
     pip install broadlink phue
 
 Usage:
-    1. Run once with --learn to capture your wand's IR codes
-    2. Fill in the CODES dict below with the output
-    3. Run normally (or via systemd) to control your lights
+    python3 wandd.py --learn --wand kid2   # capture one wand's IR codes → writes wands.json
+    python3 wandd.py                       # run daemon (all wands in wands.json)
+    python3 wandd.py --config /path/to/wands.json
 """
 
 import broadlink
@@ -18,37 +22,11 @@ import json
 import logging
 import argparse
 import sys
+import os
 from phue import Bridge
 
-# ─────────────────────────────────────────────
-# CONFIGURATION — edit these
-# ─────────────────────────────────────────────
-
-HUE_BRIDGE_IP   = "192.168.1.100"   # your Hue bridge IP (find in Hue app → Settings → My Hue System)
-BROADLINK_IP    = "192.168.1.101"   # your Broadlink RM4 Mini IP (find in router or Broadlink app)
-BROADLINK_MAC   = bytes.fromhex("aabbccddeeff")  # from --learn output, no colons
-
-LIGHT_NAME      = "Hue lightstrip plus 1"  # exact name from Hue app
-
-# Brightness step for roll gestures (0–254 scale)
-BRIGHTNESS_STEP = 51  # ~20% per roll
-
-# ─────────────────────────────────────────────
-# IR CODES — run with --learn to populate these
-# ─────────────────────────────────────────────
-# Each value is the hex string captured from the wand gesture.
-
-CODES = {
-    "flick_up":      "",   # Lights ON full brightness
-    "flick_down":    "",   # Lights OFF
-    "roll_cw":       "",   # Brightness up
-    "roll_ccw":      "",   # Brightness down
-    "push_forward":  "",   # Warm white 2700K
-    "pull_back":     "",   # Cool white 6500K
-    "flick_left":    "",   # Color: Purple / movie mode
-    "flick_right":   "",   # Color: Teal / focus mode
-    "swish":         "",   # Sunset scene slow fade
-}
+# Default config lives next to this script.
+DEFAULT_CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wands.json")
 
 # ─────────────────────────────────────────────
 # LOGGING
@@ -66,6 +44,29 @@ log = logging.getLogger("wandd")
 
 
 # ─────────────────────────────────────────────
+# CONFIG
+# ─────────────────────────────────────────────
+
+def load_config(path):
+    with open(path) as f:
+        cfg = json.load(f)
+    if not cfg.get("wands"):
+        log.error(f"No wands defined in {path}.")
+        sys.exit(1)
+    return cfg
+
+def save_config(path, cfg):
+    with open(path, "w") as f:
+        json.dump(cfg, f, indent=2)
+
+def find_wand(cfg, name):
+    for w in cfg["wands"]:
+        if w["name"] == name:
+            return w
+    return None
+
+
+# ─────────────────────────────────────────────
 # SPELL ACTIONS
 # ─────────────────────────────────────────────
 
@@ -80,8 +81,8 @@ def get_current_brightness(bridge, light_name):
         pass
     return 127  # fallback midpoint
 
-def cast_spell(bridge, gesture, light_name):
-    log.info(f"Casting spell: {gesture}")
+def cast_spell(bridge, gesture, light_name, brightness_step):
+    log.info(f"[{light_name}] Casting spell: {gesture}")
 
     if gesture == "flick_up":
         # ON at full brightness, neutral white
@@ -101,7 +102,7 @@ def cast_spell(bridge, gesture, light_name):
     elif gesture == "roll_cw":
         # Increase brightness by one step
         current = get_current_brightness(bridge, light_name)
-        new_bri = min(254, current + BRIGHTNESS_STEP)
+        new_bri = min(254, current + brightness_step)
         bridge.set_light(light_name, {
             "on": True,
             "bri": new_bri,
@@ -111,7 +112,7 @@ def cast_spell(bridge, gesture, light_name):
 
     elif gesture == "roll_ccw":
         current = get_current_brightness(bridge, light_name)
-        new_bri = max(1, current - BRIGHTNESS_STEP)
+        new_bri = max(1, current - brightness_step)
         bridge.set_light(light_name, {
             "on": True,
             "bri": new_bri,
@@ -169,22 +170,52 @@ def cast_spell(bridge, gesture, light_name):
 
 
 # ─────────────────────────────────────────────
-# LEARN MODE — run once to capture IR codes
+# CONNECTIONS
 # ─────────────────────────────────────────────
 
-def learn_codes():
-    print("\n── LEARN MODE ──")
-    print(f"Connecting to Broadlink at {BROADLINK_IP}...")
-
-    device = broadlink.hello(BROADLINK_IP)
+def connect_broadlink(ip):
+    log.info(f"Connecting to Broadlink RM4 at {ip}...")
+    device = broadlink.hello(ip)
     device.auth()
-    print(f"Connected. MAC: {device.mac.hex()}")
-    print("Add this MAC to BROADLINK_MAC in the script.\n")
+    device.enter_learning_mode()  # put in receive mode
+    log.info(f"Broadlink {ip} connected.")
+    return device
 
-    gestures = list(CODES.keys())
-    learned = {}
+def connect_hue(ip):
+    log.info(f"Connecting to Hue bridge at {ip}...")
+    bridge = Bridge(ip)
+    bridge.connect()  # press bridge button on first run
+    log.info("Hue bridge connected.")
+    return bridge
 
-    for gesture in gestures:
+
+# ─────────────────────────────────────────────
+# LEARN MODE — capture one wand's IR codes
+# ─────────────────────────────────────────────
+
+GESTURES = [
+    "flick_up", "flick_down", "roll_cw", "roll_ccw",
+    "push_forward", "pull_back", "flick_left", "flick_right", "swish",
+]
+
+def learn_codes(cfg, path, wand_name):
+    wand = find_wand(cfg, wand_name)
+    if not wand:
+        log.error(f"No wand named '{wand_name}' in config. "
+                  f"Known: {[w['name'] for w in cfg['wands']]}")
+        sys.exit(1)
+    if not wand.get("broadlink_ip"):
+        log.error(f"Wand '{wand_name}' has no broadlink_ip set in {path}.")
+        sys.exit(1)
+
+    print(f"\n── LEARN MODE: {wand_name} ──")
+    print(f"Connecting to Broadlink at {wand['broadlink_ip']}...")
+    device = broadlink.hello(wand["broadlink_ip"])
+    device.auth()
+    print(f"Connected. MAC: {device.mac.hex()}\n")
+
+    codes = wand.get("codes", {})
+    for gesture in GESTURES:
         print(f"Point wand at Broadlink and perform: {gesture.upper().replace('_', ' ')}")
         input("  Press Enter, then do the gesture within 5 seconds...")
 
@@ -194,87 +225,77 @@ def learn_codes():
 
         if code:
             hex_code = code.hex()
-            learned[gesture] = hex_code
+            codes[gesture] = hex_code
             print(f"  ✓ Captured: {hex_code[:40]}...\n")
         else:
-            print("  ✗ Nothing captured — try again\n")
-            learned[gesture] = ""
+            print("  ✗ Nothing captured — leaving previous value\n")
 
-    print("\n── LEARNED CODES ──")
-    print("Copy this into the CODES dict in wandd.py:\n")
-    for k, v in learned.items():
-        print(f'    "{k}": "{v}",')
-
-    # Also save to file
-    with open("learned_codes.json", "w") as f:
-        json.dump(learned, f, indent=2)
-    print("\nAlso saved to learned_codes.json")
+    wand["codes"] = codes
+    save_config(path, cfg)
+    print(f"Saved {wand_name} codes to {path}")
 
 
 # ─────────────────────────────────────────────
 # MAIN LOOP
 # ─────────────────────────────────────────────
 
-def load_codes_map():
-    """Build a reverse lookup: hex_code → gesture_name"""
-    return {v: k for k, v in CODES.items() if v}
-
-def connect_broadlink():
-    log.info(f"Connecting to Broadlink RM4 at {BROADLINK_IP}...")
-    device = broadlink.hello(BROADLINK_IP)
-    device.auth()
-    log.info("Broadlink connected.")
-    return device
-
-def connect_hue():
-    log.info(f"Connecting to Hue bridge at {HUE_BRIDGE_IP}...")
-    bridge = Bridge(HUE_BRIDGE_IP)
-    bridge.connect()  # press bridge button on first run
-    log.info("Hue bridge connected.")
-    return bridge
-
-def main():
-    codes_map = load_codes_map()
+def build_runtime_wand(wand):
+    """Connect a wand's receiver and build its hex→gesture lookup."""
+    codes_map = {v: k for k, v in wand.get("codes", {}).items() if v}
     if not codes_map:
-        log.error("No IR codes loaded. Run with --learn first.")
+        log.warning(f"Wand '{wand['name']}' has no learned codes — skipping. "
+                    f"Run: --learn --wand {wand['name']}")
+        return None
+    if not wand.get("broadlink_ip") or not wand.get("light_name"):
+        log.warning(f"Wand '{wand['name']}' missing broadlink_ip or light_name — skipping.")
+        return None
+    device = connect_broadlink(wand["broadlink_ip"])
+    return {
+        "name": wand["name"],
+        "light_name": wand["light_name"],
+        "codes_map": codes_map,
+        "ip": wand["broadlink_ip"],
+        "device": device,
+    }
+
+def main(cfg):
+    bridge = connect_hue(cfg["hue_bridge_ip"])
+    brightness_step = cfg.get("brightness_step", 51)
+
+    runtime = [rt for rt in (build_runtime_wand(w) for w in cfg["wands"]) if rt]
+    if not runtime:
+        log.error("No usable wands (need codes + broadlink_ip + light_name). Run --learn first.")
         sys.exit(1)
 
-    device = connect_broadlink()
-    bridge = connect_hue()
-
-    log.info(f"Listening for wand gestures on light: '{LIGHT_NAME}'")
-    log.info(f"Watching {len(codes_map)} gestures: {list(codes_map.values())}")
-
-    device.enter_learning_mode()  # put in receive mode
+    for rt in runtime:
+        log.info(f"Watching wand '{rt['name']}' ({rt['ip']}) → light '{rt['light_name']}' "
+                 f"({len(rt['codes_map'])} gestures)")
 
     while True:
-        try:
-            packet = device.check_ir_packet()
-
-            if packet:
-                hex_code = packet.hex()
-                gesture = codes_map.get(hex_code)
-
-                if gesture:
-                    cast_spell(bridge, gesture, LIGHT_NAME)
-                else:
-                    log.debug(f"Unknown IR code received: {hex_code[:40]}...")
-
-            time.sleep(0.05)  # 50ms poll — snappy but not CPU-hungry
-
-        except KeyboardInterrupt:
-            log.info("Stopped by user.")
-            break
-
-        except Exception as e:
-            log.warning(f"Error: {e} — reconnecting in 5s...")
-            time.sleep(5)
+        for rt in runtime:
             try:
-                device = connect_broadlink()
-                bridge = connect_hue()
-                device.enter_learning_mode()
-            except Exception as e2:
-                log.error(f"Reconnect failed: {e2}")
+                packet = rt["device"].check_ir_packet()
+                if packet:
+                    hex_code = packet.hex()
+                    gesture = rt["codes_map"].get(hex_code)
+                    if gesture:
+                        cast_spell(bridge, gesture, rt["light_name"], brightness_step)
+                    else:
+                        log.debug(f"[{rt['name']}] Unknown IR code: {hex_code[:40]}...")
+
+            except KeyboardInterrupt:
+                log.info("Stopped by user.")
+                return
+
+            except Exception as e:
+                log.warning(f"[{rt['name']}] Error: {e} — reconnecting {rt['ip']} in 5s...")
+                time.sleep(5)
+                try:
+                    rt["device"] = connect_broadlink(rt["ip"])
+                except Exception as e2:
+                    log.error(f"[{rt['name']}] Reconnect failed: {e2}")
+
+        time.sleep(0.05)  # 50ms poll — snappy but not CPU-hungry
 
 
 # ─────────────────────────────────────────────
@@ -282,11 +303,17 @@ def main():
 # ─────────────────────────────────────────────
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Noble Wand → Hue daemon")
-    parser.add_argument("--learn", action="store_true", help="Learn IR codes from wand")
+    parser = argparse.ArgumentParser(description="Noble Wand → Hue daemon (multi-wand)")
+    parser.add_argument("--config", default=DEFAULT_CONFIG, help="Path to wands.json")
+    parser.add_argument("--learn", action="store_true", help="Learn IR codes for one wand")
+    parser.add_argument("--wand", help="Wand name to learn (required with --learn)")
     args = parser.parse_args()
 
+    cfg = load_config(args.config)
+
     if args.learn:
-        learn_codes()
+        if not args.wand:
+            parser.error("--learn requires --wand <name>")
+        learn_codes(cfg, args.config, args.wand)
     else:
-        main()
+        main(cfg)

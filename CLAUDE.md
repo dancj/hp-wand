@@ -2,9 +2,13 @@
 
 ## What this is
 
-Control Philips Hue lights with a Noble Collection Harry Potter IR wand. The wand emits IR
+Control Philips Hue lights with Noble Collection Harry Potter IR wands. Each wand emits IR
 for 9 gestures → a Broadlink RM4 Mini receives IR and bridges over Wi-Fi → a Raspberry Pi
 runs `wandd.py`, which maps each captured IR code to a "spell" and calls the Philips Hue API.
+
+**Multi-wand:** one Pi drives several wands (one per kid). Each wand = its own Broadlink
+receiver + target Hue light, defined in `src/wands.json`. The daemon polls all receivers in
+one loop and shares a single Hue bridge connection.
 
 Signal chain:
 ```
@@ -14,6 +18,7 @@ Wand (IR) → Broadlink RM4 Mini (IR→Wi-Fi) → Pi / wandd.py → Hue Bridge (
 ## Layout
 
 - `src/wandd.py` — the daemon. Single script, two modes (learn + run). Deployed to `/home/pi/wandd/wandd.py`.
+- `src/wands.json` — per-wand config: `hue_bridge_ip`, `brightness_step`, and a `wands` list (name, broadlink_ip, light_name, codes). Edited by `--learn`.
 - `src/wandd.service` — systemd unit. Runs daemon as user `pi`, restarts on failure, waits for network.
 - `docs/HANDOFF.md` — full hardware list, setup sequence, spell mapping table, troubleshooting.
 - `docs/RUNBOOK.md` — step-by-step hardware bring-up; heavy on Broadlink Wi-Fi onboarding.
@@ -32,28 +37,34 @@ pip install broadlink phue
 ## Running
 
 ```bash
-python3 wandd.py --learn   # one-time: capture IR codes per gesture → prints CODES dict + writes learned_codes.json
-python3 wandd.py           # run daemon (polls Broadlink every 50ms, casts spell on known code)
+python3 wandd.py --learn --wand kid2   # capture one wand's IR codes → writes wands.json
+python3 wandd.py                       # run daemon (polls all wands' receivers every 50ms)
+python3 wandd.py --config /path/to/wands.json
 ```
 
 First daemon run needs the Hue bridge button pressed (phue saves token to `~/.python_hue`).
 
-## Config (edit top of wandd.py)
+## Config (`src/wands.json`)
 
-`HUE_BRIDGE_IP`, `BROADLINK_IP`, `BROADLINK_MAC`, `LIGHT_NAME`, `BRIGHTNESS_STEP`, and the
-`CODES` dict (gesture → IR hex, populated from `--learn`). IPs should be static DHCP
-reservations. `LIGHT_NAME` must match the Hue app exactly.
+Top level: `hue_bridge_ip`, `brightness_step`. Each entry in `wands[]` has `name`,
+`broadlink_ip`, `light_name`, and a `codes` map (gesture → IR hex, filled by `--learn`).
+IPs should be static DHCP reservations on the **main** subnet (192.168.1.x — guest .2.x
+blocks client-to-client). `light_name` must match the Hue app exactly.
+
+Known IPs: Hue bridge `192.168.1.10`, Pi `192.168.1.2`, kid2 Broadlink `192.168.1.22`.
 
 ## Architecture notes
 
-- `CODES` maps gesture → IR hex; `load_codes_map()` inverts it to hex → gesture for lookup in the poll loop.
+- `build_runtime_wand()` connects each wand's receiver and inverts its `codes` to a hex → gesture map; wands missing codes/ip/light_name are skipped with a warning.
+- One poll loop iterates all wands, calling `check_ir_packet()` per receiver; a known code → `cast_spell(bridge, gesture, light_name, step)`.
 - `cast_spell()` is the gesture→action dispatch — one `if/elif` branch per gesture, each a Hue `set_light` call.
 - Hue units: `bri` 0–254, `ct` mireds (153≈6500K cool, 500≈2000K warm), `hue` 0–65535 + `sat` 0–254, `transitiontime` in 100ms units.
-- Main loop catches all exceptions and reconnects both Broadlink and Hue after 5s — resilient to network blips.
+- Per-wand error handling: a failing receiver reconnects on its own after 5s without taking down the others. One shared Hue bridge for all wands.
 
 ## Conventions
 
-- Add a new spell: add the gesture key to `CODES`, re-run `--learn`, add an `elif` branch in `cast_spell()`.
+- Add a wand: append an entry to `wands[]` in `wands.json`, then `--learn --wand <name>`.
+- Add a new spell: add the gesture to `GESTURES` in `wandd.py` + each wand's `codes`, re-`--learn`, add an `elif` branch in `cast_spell()`.
 - This deploys to a Raspberry Pi — keep it stdlib + the two deps, no heavy frameworks.
 
 ## Don't

@@ -1,0 +1,38 @@
+{
+  "hue_bridge_ip": "192.168.1.10",
+  "brightness_step": 51,
+  "wands": [
+    {
+      "name": "kid1",
+      "broadlink_ip": "",
+      "light_name": "",
+      "codes": {
+        "flick_up": "",
+        "flick_down": "",
+        "roll_cw": "",
+        "roll_ccw": "",
+        "push_forward": "",
+        "pull_back": "",
+        "flick_left": "",
+        "flick_right": "",
+        "swish": ""
+      }
+    },
+    {
+      "name": "kid2",
+      "broadlink_ip": "192.168.1.22",
+      "light_name": "Office light strip",
+      "codes": {
+        "flick_up": "",
+        "flick_down": "",
+        "roll_cw": "",
+        "roll_ccw": "",
+        "push_forward": "",
+        "pull_back": "",
+        "flick_left": "",
+        "flick_right": "",
+        "swish": ""
+      }
+    }
+  ]
+}
