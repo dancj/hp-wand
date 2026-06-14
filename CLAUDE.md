@@ -16,6 +16,7 @@ Wand (IR) → Broadlink RM4 Mini (IR→Wi-Fi) → Pi / wandd.py → Hue Bridge (
 - `src/wandd.py` — the daemon. Single script, two modes (learn + run). Deployed to `/home/pi/wandd/wandd.py`.
 - `src/wandd.service` — systemd unit. Runs daemon as user `pi`, restarts on failure, waits for network.
 - `docs/HANDOFF.md` — full hardware list, setup sequence, spell mapping table, troubleshooting.
+- `docs/RUNBOOK.md` — step-by-step hardware bring-up; heavy on Broadlink Wi-Fi onboarding.
 - `docs/wand-diagram.html` — standalone visual of the signal chain / spell map.
 
 No build system, no tests, no package manifest. Pure script project.
