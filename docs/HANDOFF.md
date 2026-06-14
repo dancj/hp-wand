@@ -1,0 +1,159 @@
+# 🪄 Wand → Hue Lighting Control — Claude Code Handoff
+
+## Project Overview
+
+Control Philips Hue lights using a **Noble Collection Harry Potter IR wand** via gesture/spell mapping. The wand sends IR signals to a **Broadlink RM4 Mini**, which is received by a **Raspberry Pi** running a Python daemon that calls the **Philips Hue API**.
+
+---
+
+## Hardware
+
+| Device | Role | Status |
+|---|---|---|
+| Noble Collection Harry Potter Wand | IR transmitter, 9 gestures | Purchased |
+| Broadlink RM4 Mini | IR receiver, Wi-Fi bridge | Plugged in, being set up on Wi-Fi via Broadlink app |
+| Raspberry Pi (always-on) | Runs Python daemon | Already online |
+| Philips Hue Light Strip | Target light | Plugged in |
+| Philips Hue Bridge | Zigbee coordinator | In basement, already on network |
+
+---
+
+## Signal Chain
+
+```
+Wand (IR)
+  → Broadlink RM4 Mini (IR receiver, sends over Wi-Fi)
+    → Raspberry Pi / wandd.py (Python daemon, polls Broadlink)
+      → Hue Bridge API (LAN HTTP call)
+        → Hue Light Strip (Zigbee)
+```
+
+The Hue bridge is in the **basement**; the wand, Broadlink, Pi, and light strip are on the **3rd floor**. The Pi talks to the bridge over the home LAN — no issue with distance.
+
+---
+
+## Software
+
+### Files
+
+- **`wandd.py`** — main daemon (see below)
+- **`wandd.service`** — systemd unit file to run daemon on boot
+
+### Dependencies
+
+```bash
+pip install broadlink phue
+```
+
+### Key Script: `wandd.py`
+
+Located at `/home/pi/wandd/wandd.py`
+
+**Two modes:**
+
+```bash
+python3 wandd.py --learn   # one-time: capture IR codes from wand gestures
+python3 wandd.py           # normal: run daemon
+```
+
+**Config block at top of script** (must be filled in):
+
+```python
+HUE_BRIDGE_IP  = "192.168.1.xxx"   # Hue bridge LAN IP
+BROADLINK_IP   = "192.168.1.xxx"   # Broadlink RM4 Mini LAN IP
+BROADLINK_MAC  = bytes.fromhex("aabbccddeeff")  # from --learn output
+LIGHT_NAME     = "Hue lightstrip plus 1"        # exact name from Hue app
+CODES          = { ... }  # populated after --learn step
+```
+
+---
+
+## Spell Mapping (9 gestures)
+
+| Gesture | Action |
+|---|---|
+| Flick Up | Lights ON, full brightness |
+| Flick Down | Lights OFF |
+| Roll Clockwise | Brightness +20% |
+| Roll Counter-Clockwise | Brightness −20% |
+| Push Forward | Warm white (2700K) |
+| Pull Back | Cool white (6500K) |
+| Flick Left | Purple / movie mode |
+| Flick Right | Teal / focus mode |
+| Swish | Sunset scene, slow fade |
+
+Hue uses:
+- `bri`: 0–254 brightness
+- `ct`: color temperature in mireds (153 = 6500K cool, 500 = 2000K warm)
+- `hue` + `sat`: for colors (0–65535 hue wheel, 0–254 saturation)
+- `transitiontime`: in units of 100ms (e.g. 10 = 1 second)
+
+---
+
+## Setup Sequence
+
+### Step 1 — Broadlink on Wi-Fi *(in progress)*
+- Use Broadlink iOS/Android app to connect RM4 Mini to home Wi-Fi
+- Note the IP it receives
+- In router admin, assign Broadlink a **static DHCP reservation** (tie MAC → fixed IP)
+- Do the same for the Hue bridge IP
+
+### Step 2 — Learn IR codes
+```bash
+python3 wandd.py --learn
+```
+- Prompts for each gesture one at a time
+- Paste output into `CODES` dict in `wandd.py`
+- Codes also saved to `learned_codes.json`
+
+### Step 3 — First Hue auth
+- **Press the button on the Hue bridge**, then immediately:
+```bash
+python3 wandd.py
+```
+- `phue` saves a token to `~/.python_hue` — only needed once
+
+### Step 4 — Install as systemd service
+```bash
+sudo cp wandd.service /etc/systemd/system/
+sudo systemctl enable wandd
+sudo systemctl start wandd
+```
+
+### Step 5 — Verify
+```bash
+sudo systemctl status wandd
+journalctl -u wandd -f    # live log output
+```
+
+---
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| Broadlink not found | Check IP in app, confirm Pi and Broadlink on same subnet |
+| Hue bridge not found | Check `HUE_BRIDGE_IP`, confirm reachable: `ping 192.168.1.xxx` |
+| IR code not recognized | Re-run `--learn`, wand needs line-of-sight to Broadlink |
+| Service crashes on boot | Network not ready — `After=network-online.target` handles this, check journalctl |
+| Wrong light name | Check exact name in Hue app → Lights tab |
+
+---
+
+## Next Steps / Nice to Haves
+
+- [ ] Add support for multiple rooms / light groups
+- [ ] Add a `rooms.json` config so spell mappings are editable without touching the script
+- [ ] Explore Lutron Caséta integration via same Pi daemon (Caséta uses local Telnet API)
+- [ ] Add a `--test` flag to fire each spell without needing the wand (for debugging)
+- [ ] Consider Home Assistant later if more devices are added — Broadlink and Hue both have HA integrations
+
+---
+
+## References
+
+- [broadlink Python library](https://github.com/mjg59/python-broadlink)
+- [phue Python library](https://github.com/studioimaginaire/phue)
+- [Hue API v1 docs](https://developers.meethue.com/develop/hue-api/)
+- [Broadlink RM4 Mini on Amazon](https://a.co/d/0eq8tDpg)
+- Noble Collection wand supports 9 gestures: roll CW/CCW, flick up/down/left/right, push, pull, swish

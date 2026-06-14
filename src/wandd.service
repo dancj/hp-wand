@@ -1,0 +1,19 @@
+[Unit]
+Description=Noble Wand → Philips Hue Daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/wandd
+ExecStart=/usr/bin/python3 /home/pi/wandd/wandd.py
+Restart=on-failure
+RestartSec=10
+
+# Log to file (also visible via journalctl -u wandd)
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
