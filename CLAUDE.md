@@ -59,7 +59,7 @@ Put the dimmable light first, because brightness steps read from the first light
 A Hue Smart Plug only does on/off: every spell except `flick_down` turns it on.
 
 Real IPs, Pi SSH target and light names live in gitignored `CLAUDE.local.md` + `src/wands.json`.
-New checkout: `cp src/wands.example.json src/wands.json`. Never commit real IPs.
+New checkout: `cp src/wands.example.json src/wands.json` and `cp CLAUDE.local.example.md CLAUDE.local.md`. Never commit real IPs.
 
 ## Architecture notes
 

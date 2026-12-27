@@ -36,8 +36,9 @@ The Hue bridge is in the **basement**; the wand, Broadlink, Pi, and light strip 
 
 ### Files
 
-- **`wandd.py`** — main daemon (see below)
-- **`wandd.service`** — systemd unit file to run daemon on boot
+- **`src/wandd.py`** — main daemon (see below)
+- **`src/wands.json`** — config: Hue bridge IP + one entry per wand (copy from `wands.example.json`)
+- **`src/wandd.service`** — systemd unit file to run daemon on boot
 
 ### Dependencies
 
@@ -47,24 +48,18 @@ pip install broadlink phue
 
 ### Key Script: `wandd.py`
 
-Located at `/home/pi/wandd/wandd.py`
+Deployed to `/home/nano-pi/wandd/wandd.py`, with `wands.json` next to it.
 
-**Two modes:**
+**Modes:**
 
 ```bash
-python3 wandd.py --learn   # one-time: capture IR codes from wand gestures
-python3 wandd.py           # normal: run daemon
+python3 wandd.py --learn --wand kid1   # one-time per wand: capture IR codes into wands.json
+python3 wandd.py                       # normal: run daemon (all wands)
+python3 wandd.py --test --wand kid1    # fire every spell at the light, no wand needed
+python3 wandd.py --check               # verify config, bridge, lights, receivers
 ```
 
-**Config block at top of script** (must be filled in):
-
-```python
-HUE_BRIDGE_IP  = "192.168.1.xxx"   # Hue bridge LAN IP
-BROADLINK_IP   = "192.168.1.xxx"   # Broadlink RM4 Mini LAN IP
-BROADLINK_MAC  = bytes.fromhex("aabbccddeeff")  # from --learn output
-LIGHT_NAME     = "Hue lightstrip plus 1"        # exact name from Hue app
-CODES          = { ... }  # populated after --learn step
-```
+**Config** lives in `wands.json`, not the script. See the README for every key.
 
 ---
 
@@ -100,16 +95,16 @@ Hue uses:
 
 ### Step 2 — Learn IR codes
 ```bash
-python3 wandd.py --learn
+cp wands.example.json wands.json   # then set hue_bridge_ip, broadlink_ip, light_name
+python3 wandd.py --learn --wand kid1
 ```
 - Prompts for each gesture one at a time
-- Paste output into `CODES` dict in `wandd.py`
-- Codes also saved to `learned_codes.json`
+- Codes are saved straight into `wands.json`
 
 ### Step 3 — First Hue auth
 - **Press the button on the Hue bridge**, then immediately:
 ```bash
-python3 wandd.py
+python3 wandd.py --check
 ```
 - `phue` saves a token to `~/.python_hue` — only needed once
 
@@ -133,16 +128,16 @@ journalctl -u wandd -f    # live log output
 | Problem | Fix |
 |---|---|
 | Broadlink not found | Check IP in app, confirm Pi and Broadlink on same subnet |
-| Hue bridge not found | Check `HUE_BRIDGE_IP`, confirm reachable: `ping 192.168.1.xxx` |
+| Hue bridge not found | Check `hue_bridge_ip` in `wands.json`, confirm reachable: `ping 192.168.1.xxx` |
 | IR code not recognized | Re-run `--learn`, wand needs line-of-sight to Broadlink |
 | Service crashes on boot | Network not ready — `After=network-online.target` handles this, check journalctl |
-| Wrong light name | Check exact name in Hue app → Lights tab |
+| Wrong light name | `light_name` must match Hue app → Lights exactly; `--check` lists real names |
 
 ---
 
 ## Next Steps / Nice to Haves
 
-- [ ] Add support for multiple rooms / light groups
+- [x] Add support for multiple rooms / light groups (multi-wand `wands.json`, list `light_name`)
 - [ ] Add a `rooms.json` config so spell mappings are editable without touching the script
 - [ ] Explore Lutron Caséta integration via same Pi daemon (Caséta uses local Telnet API)
 - [x] Add a `--test` flag to fire each spell without needing the wand (for debugging)

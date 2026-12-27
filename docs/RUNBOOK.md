@@ -97,27 +97,34 @@ python3 -c "import broadlink; print(broadlink.discover(timeout=5))"
 
 ---
 
-## Stage 5 — Learn the wand's IR codes
+## Stage 5 — Configure and learn the wand's IR codes
+
+Copy `src/wandd.py` and `src/wands.example.json` to `~/wandd` on the Pi, then:
 
 ```bash
-cd src
-python3 wandd.py --learn
+cd ~/wandd && cp wands.example.json wands.json
 ```
-- Edit `BROADLINK_IP` at the top of `src/wandd.py` first (it connects to that IP).
-- The script prints the device MAC — paste it into `BROADLINK_MAC`.
-- Perform each of the 9 gestures on cue, wand pointed at the Broadlink, within the 5s window.
-- Paste the printed `CODES` dict back into `src/wandd.py` (also saved to `learned_codes.json`).
+- Set `hue_bridge_ip`, and for each wand its `broadlink_ip` and `light_name` (exact name
+  from Hue app → Lights). See the README for every key.
+- Then learn one wand at a time:
+```bash
+python3 wandd.py --learn --wand kid1
+```
+- Perform each of the 9 gestures on cue, wand pointed at its Broadlink, within the 5s window.
+- Codes are written straight into `wands.json`. That Pi copy is the source of truth.
 
 ---
 
-## Stage 6 — First Hue auth
+## Stage 6 — First Hue auth + check
 
-1. Set `HUE_BRIDGE_IP` and `LIGHT_NAME` (exact name from Hue app → Lights) in `src/wandd.py`.
-2. **Press the link button on the Hue bridge**, then within 30s:
+1. **Press the link button on the Hue bridge**, then within 30s:
 ```bash
-python3 wandd.py
+python3 wandd.py --check
 ```
-3. `phue` writes a token to `~/.python_hue` — one time only.
+2. `phue` writes a token to `~/.python_hue` — one time only.
+3. `--check` exits 0 when the bridge, every light name, every Broadlink and all codes are OK.
+   Each `FAIL` line says what to fix.
+4. Optional: `python3 wandd.py --test --wand kid1` fires all 9 spells at the light, no wand needed.
 
 ---
 
