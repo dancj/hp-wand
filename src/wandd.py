@@ -53,6 +53,9 @@ log = logging.getLogger("wandd")
 # ─────────────────────────────────────────────
 
 def load_config(path):
+    if not os.path.exists(path):
+        log.error(f"{path} not found. Copy wands.example.json to wands.json and fill it in.")
+        sys.exit(1)
     with open(path) as f:
         cfg = json.load(f)
     if not cfg.get("wands"):

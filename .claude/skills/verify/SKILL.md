@@ -7,7 +7,7 @@ description: Verify the wand → Hue setup end to end. Lints the repo, checks th
 
 Everything runs on the Pi over SSH. **Never run `wandd.py` on this machine** — it targets the Pi.
 
-Pi: `nano-pi@192.168.1.2`, install dir `/home/nano-pi/wandd`, venv python `/home/nano-pi/wandd/.venv/bin/python3`.
+Pi SSH target `<pi>`: read it from `CLAUDE.local.md` (gitignored). If it's missing, ask the user. Install dir `/home/nano-pi/wandd`, venv python `/home/nano-pi/wandd/.venv/bin/python3`.
 
 Run the steps in order. Keep going after a failure so the report covers everything, unless SSH itself fails (then stop and report).
 
@@ -21,9 +21,9 @@ python3 -m json.tool src/wands.json > /dev/null
 ## 2. Pi reachable + deployed copy in sync
 
 ```bash
-ssh -o ConnectTimeout=5 nano-pi@192.168.1.2 'cat ~/wandd/wandd.py' | diff -q - src/wandd.py
-ssh nano-pi@192.168.1.2 'cat /etc/systemd/system/wandd.service' | diff -q - src/wandd.service
-ssh nano-pi@192.168.1.2 'cat ~/wandd/wands.json' | diff - src/wands.json
+ssh -o ConnectTimeout=5 <pi> 'cat ~/wandd/wandd.py' | diff -q - src/wandd.py
+ssh <pi> 'cat /etc/systemd/system/wandd.service' | diff -q - src/wandd.service
+ssh <pi> 'cat ~/wandd/wands.json' | diff - src/wands.json
 ```
 
 - `wandd.py` / `wandd.service` differ → report as drift. Ask before copying the repo version over.
@@ -32,7 +32,7 @@ ssh nano-pi@192.168.1.2 'cat ~/wandd/wands.json' | diff - src/wands.json
 ## 3. Hardware check
 
 ```bash
-ssh nano-pi@192.168.1.2 'cd ~/wandd && .venv/bin/python3 wandd.py --check'
+ssh <pi> 'cd ~/wandd && .venv/bin/python3 wandd.py --check'
 ```
 
 Exits 0 when all pass. Every `FAIL` line names its fix. Common ones:
@@ -44,7 +44,7 @@ Exits 0 when all pass. Every `FAIL` line names its fix. Common ones:
 ## 4. Service
 
 ```bash
-ssh nano-pi@192.168.1.2 'systemctl is-enabled wandd; systemctl is-active wandd; journalctl -u wandd -n 30 --no-pager'
+ssh <pi> 'systemctl is-enabled wandd; systemctl is-active wandd; journalctl -u wandd -n 30 --no-pager'
 ```
 
 Flag: not enabled, not active, a restart loop, or `Error`/`Reconnect failed` lines in the journal. Don't restart the service without asking.
@@ -54,7 +54,7 @@ Flag: not enabled, not active, a restart loop, or `Error`/`Reconnect failed` lin
 Ask the user: "Fire all 9 spells at <light> now?" Only on yes:
 
 ```bash
-ssh nano-pi@192.168.1.2 'cd ~/wandd && .venv/bin/python3 wandd.py --test --wand <name>'
+ssh <pi> 'cd ~/wandd && .venv/bin/python3 wandd.py --test --wand <name>'
 ```
 
 Takes ~27s per wand. Ask the user whether each spell looked right. The script can't see the light.

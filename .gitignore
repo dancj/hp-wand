@@ -3,3 +3,6 @@ __pycache__/
 learned_codes.json
 .python_hue
 wandd.log
+# local network settings — copy wands.example.json / see CLAUDE.md
+src/wands.json
+CLAUDE.local.md
