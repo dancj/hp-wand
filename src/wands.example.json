@@ -4,8 +4,8 @@
   "wands": [
     {
       "name": "kid1",
-      "broadlink_ip": "",
-      "light_name": "",
+      "broadlink_ip": "192.168.1.21",
+      "light_name": "kid1 rope light",
       "codes": {
         "flick_up": "",
         "flick_down": "",
@@ -21,7 +21,10 @@
     {
       "name": "kid2",
       "broadlink_ip": "192.168.1.22",
-      "light_name": "Office light strip",
+      "light_name": [
+        "kid2 rope light",
+        "kid2 bed plug"
+      ],
       "codes": {
         "flick_up": "",
         "flick_down": "",
