@@ -17,9 +17,9 @@ Wand (IR) → Broadlink RM4 Mini (IR→Wi-Fi) → Pi / wandd.py → Hue Bridge (
 
 ## Layout
 
-- `src/wandd.py` — the daemon. Single script, two modes (learn + run). Deployed to `/home/nano-pi/wandd/wandd.py`.
+- `src/wandd.py` — the daemon. Single script, four modes (learn, run, test, check). Deployed to `/home/nano-pi/wandd/wandd.py`.
 - `src/wands.json` — per-wand config: `hue_bridge_ip`, `brightness_step`, and a `wands` list (name, broadlink_ip, light_name, codes). Edited by `--learn`.
-- `src/wandd.service` — systemd unit. Runs daemon as user `pi`, restarts on failure, waits for network.
+- `src/wandd.service` — systemd unit. Runs daemon as user `nano-pi`, restarts on failure, waits for network.
 - `docs/HANDOFF.md` — full hardware list, setup sequence, spell mapping table, troubleshooting.
 - `docs/RUNBOOK.md` — step-by-step hardware bring-up; heavy on Broadlink Wi-Fi onboarding.
 - `docs/wand-diagram.html` — standalone visual of the signal chain / spell map.
@@ -39,8 +39,12 @@ pip install broadlink phue
 ```bash
 python3 wandd.py --learn --wand kid2   # capture one wand's IR codes → writes wands.json
 python3 wandd.py                       # run daemon (polls all wands' receivers every 50ms)
+python3 wandd.py --test --wand kid2    # fire every spell at kid2's light, no wand/Broadlink needed
+python3 wandd.py --check               # verify config, Hue bridge, light names, receivers (exit 1 on fail)
 python3 wandd.py --config /path/to/wands.json
 ```
+
+`/verify` skill (`.claude/skills/verify/`) runs the full health check over SSH on the Pi.
 
 First daemon run needs the Hue bridge button pressed (phue saves token to `~/.python_hue`).
 
@@ -50,6 +54,9 @@ Top level: `hue_bridge_ip`, `brightness_step`. Each entry in `wands[]` has `name
 `broadlink_ip`, `light_name`, and a `codes` map (gesture → IR hex, filled by `--learn`).
 IPs should be static DHCP reservations on the **main** subnet (192.168.1.x — guest .2.x
 blocks client-to-client). `light_name` must match the Hue app exactly.
+`light_name` can also be a list, e.g. `["Rope light", "Bed plug"]`: every spell hits all of them.
+Put the dimmable light first, because brightness steps read from the first light that has a brightness.
+A Hue Smart Plug only does on/off: every spell except `flick_down` turns it on.
 
 Known IPs: Hue bridge `192.168.1.10`, Pi `192.168.1.2`, kid2 Broadlink `192.168.1.22`.
 

@@ -13,6 +13,9 @@ Setup:
 Usage:
     python3 wandd.py --learn --wand kid2   # capture one wand's IR codes → writes wands.json
     python3 wandd.py                       # run daemon (all wands in wands.json)
+    python3 wandd.py --test --wand kid2    # fire every spell on kid2's light (no wand needed)
+    python3 wandd.py --test --spell swish  # one spell on every wand's light
+    python3 wandd.py --check               # verify config, Hue bridge, lights, receivers
     python3 wandd.py --config /path/to/wands.json
 """
 
@@ -72,19 +75,28 @@ def find_wand(cfg, name):
 # SPELL ACTIONS
 # ─────────────────────────────────────────────
 
-def get_current_brightness(bridge, light_name):
-    """Return current brightness of the light (0–254)."""
+def light_names(light_name):
+    """light_name in wands.json may be one name or a list (e.g. rope light + bed plug)."""
+    return [light_name] if isinstance(light_name, str) else list(light_name)
+
+def get_current_brightness(bridge, names):
+    """Brightness (0–254) of the first dimmable light in names; plugs have none."""
     try:
         lights = bridge.get_light_objects("name")
-        light = lights.get(light_name)
-        if light:
-            return light.brightness
+        for name in names:
+            try:
+                return lights[name].brightness
+            except Exception:
+                continue  # missing or on/off-only (smart plug)
     except Exception:
         pass
     return 127  # fallback midpoint
 
 def cast_spell(bridge, gesture, light_name, brightness_step):
-    log.info(f"[{light_name}] Casting spell: {gesture}")
+    # phue's set_light takes a list. On/off-only plugs apply "on" and the bridge
+    # ignores bri/ct/hue for them, so every spell but flick_down turns a plug on.
+    light_name = light_names(light_name)
+    log.info(f"[{', '.join(light_name)}] Casting spell: {gesture}")
 
     if gesture == "flick_up":
         # ON at full brightness, neutral white
@@ -238,6 +250,74 @@ def learn_codes(cfg, path, wand_name):
 
 
 # ─────────────────────────────────────────────
+# TEST / CHECK — debug without a wand
+# ─────────────────────────────────────────────
+
+def test_spells(cfg, wand_name, spell):
+    """Fire spells straight at the Hue light(s); skips Broadlink and the wand entirely."""
+    if wand_name:
+        wand = find_wand(cfg, wand_name)
+        if not wand:
+            log.error(f"No wand named '{wand_name}'. Known: {[w['name'] for w in cfg['wands']]}")
+            sys.exit(1)
+        wands = [wand]
+    else:
+        wands = cfg["wands"]
+    wands = [w for w in wands if w.get("light_name")]
+    if not wands:
+        log.error("No wand with a light_name to test.")
+        sys.exit(1)
+
+    bridge = connect_hue(cfg["hue_bridge_ip"])
+    step = cfg.get("brightness_step", 51)
+    for w in wands:
+        for gesture in [spell] if spell else GESTURES:
+            cast_spell(bridge, gesture, w["light_name"], step)
+            time.sleep(3)  # long enough to see each spell land
+
+def check(cfg):
+    """Verify config, Hue bridge, lights and receivers. Exits 1 on any failure."""
+    problems = []
+    try:
+        bridge = connect_hue(cfg["hue_bridge_ip"])
+        lights = set(bridge.get_light_objects("name"))
+    except Exception as e:
+        problems.append(f"Hue bridge {cfg.get('hue_bridge_ip')}: {e}")
+        lights = None
+
+    for w in cfg["wands"]:
+        name, light, codes = w.get("name", "?"), w.get("light_name"), w.get("codes", {})
+        before = len(problems)
+        if not light:
+            problems.append(f"{name}: no light_name")
+        elif lights is not None:
+            for l in light_names(light):
+                if l not in lights:
+                    problems.append(f"{name}: light '{l}' not on bridge (have: {sorted(lights)})")
+        missing = [g for g in GESTURES if not codes.get(g)]
+        if missing:
+            problems.append(f"{name}: no code for {missing} — run --learn --wand {name}")
+        learned = [c for c in codes.values() if c]
+        if len(set(learned)) != len(learned):
+            problems.append(f"{name}: two gestures share one IR code — re-learn")
+        if not w.get("broadlink_ip"):
+            problems.append(f"{name}: no broadlink_ip")
+        else:
+            try:
+                broadlink.hello(w["broadlink_ip"]).auth()
+            except Exception as e:
+                problems.append(f"{name}: Broadlink {w['broadlink_ip']}: {e}")
+        if len(problems) == before:
+            log.info(f"OK   {name}: {w['broadlink_ip']} → '{light}', {len(learned)} codes")
+
+    for p in problems:
+        log.error(f"FAIL {p}")
+    if problems:
+        sys.exit(1)
+    log.info("All checks passed.")
+
+
+# ─────────────────────────────────────────────
 # MAIN LOOP
 # ─────────────────────────────────────────────
 
@@ -308,7 +388,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Noble Wand → Hue daemon (multi-wand)")
     parser.add_argument("--config", default=DEFAULT_CONFIG, help="Path to wands.json")
     parser.add_argument("--learn", action="store_true", help="Learn IR codes for one wand")
-    parser.add_argument("--wand", help="Wand name to learn (required with --learn)")
+    parser.add_argument("--test", action="store_true", help="Fire spells at the light(s) without a wand")
+    parser.add_argument("--spell", choices=GESTURES, help="With --test: fire only this spell")
+    parser.add_argument("--check", action="store_true", help="Verify config, Hue bridge, lights, receivers")
+    parser.add_argument("--wand", help="Wand name (required with --learn; optional with --test)")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
@@ -317,5 +400,9 @@ if __name__ == "__main__":
         if not args.wand:
             parser.error("--learn requires --wand <name>")
         learn_codes(cfg, args.config, args.wand)
+    elif args.test:
+        test_spells(cfg, args.wand, args.spell)
+    elif args.check:
+        check(cfg)
     else:
         main(cfg)

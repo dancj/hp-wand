@@ -145,7 +145,7 @@ journalctl -u wandd -f    # live log output
 - [ ] Add support for multiple rooms / light groups
 - [ ] Add a `rooms.json` config so spell mappings are editable without touching the script
 - [ ] Explore Lutron Caséta integration via same Pi daemon (Caséta uses local Telnet API)
-- [ ] Add a `--test` flag to fire each spell without needing the wand (for debugging)
+- [x] Add a `--test` flag to fire each spell without needing the wand (for debugging)
 - [ ] Consider Home Assistant later if more devices are added — Broadlink and Hue both have HA integrations
 
 ---
